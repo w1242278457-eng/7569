@@ -72,12 +72,33 @@ public class FormDataExportUtils {
         QueryFormResultRequest queryFormResultRequest = new QueryFormResultRequest();
         queryFormResultRequest.setFormKey(exportRequest.getFormKey());
         queryFormResultRequest.setFilterFields(exportRequest.getColumns().toArray(new String[]{}));
+        
+        // 传递筛选条件：提交状态
+        if (ObjectUtil.isNotNull(exportRequest.getSubmitStatus())) {
+            queryFormResultRequest.setSubmitStatus(exportRequest.getSubmitStatus());
+        }
+        
+        // 传递筛选条件：时间范围
+        if (ObjectUtil.isNotNull(exportRequest.getBeginDateTime())) {
+            queryFormResultRequest.setBeginDateTime(exportRequest.getBeginDateTime());
+        }
+        if (ObjectUtil.isNotNull(exportRequest.getEndDateTime())) {
+            queryFormResultRequest.setEndDateTime(exportRequest.getEndDateTime());
+        }
+        
+        // 传递筛选条件：表单字段过滤
+        if (ObjectUtil.isNotNull(exportRequest.getFilter())) {
+            queryFormResultRequest.setFilter(exportRequest.getFilter());
+        }
+        
+        // 处理导出模式
         if (exportRequest.getMode().equals(MODE_CURRENT)) {
             queryFormResultRequest.setCurrent(exportRequest.getCurrentPage());
             queryFormResultRequest.setSize(exportRequest.getPageSize());
         } else if (exportRequest.getMode().equals(MODE_SELECTED)) {
             queryFormResultRequest.setDataIds(exportRequest.getCheckboxIds());
         }
+        
         List<Map> rows = null;
         if (exportRequest.getMode().equals(MODE_ALL)) {
             rows = formDataUtils.searchAll(queryFormResultRequest);
