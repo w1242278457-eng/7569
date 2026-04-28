@@ -7,6 +7,7 @@ import cn.hutool.core.text.csv.CsvWriter;
 import cn.hutool.core.util.CharsetUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import cn.hutool.poi.excel.ExcelWriter;
 import com.tduck.cloud.common.util.ServletUtils;
 import com.tduck.cloud.form.data.FormatDataContext;
@@ -59,6 +60,7 @@ public class FormDataExportUtils {
      */
     private final String TYPE_XLSX = "xlsx";
     private final String TYPE_CSV = "csv";
+    private final String TYPE_JSON = "json";
 
     /**
      * 导出数据
@@ -68,16 +70,32 @@ public class FormDataExportUtils {
      */
     @SneakyThrows
     public void exportData(ExportRequest.FormData exportRequest) {
-        // 查询指定数据
         QueryFormResultRequest queryFormResultRequest = new QueryFormResultRequest();
         queryFormResultRequest.setFormKey(exportRequest.getFormKey());
         queryFormResultRequest.setFilterFields(exportRequest.getColumns().toArray(new String[]{}));
+        
+        if (ObjectUtil.isNotNull(exportRequest.getSubmitStatus())) {
+            queryFormResultRequest.setSubmitStatus(exportRequest.getSubmitStatus());
+        }
+        
+        if (ObjectUtil.isNotNull(exportRequest.getBeginDateTime())) {
+            queryFormResultRequest.setBeginDateTime(exportRequest.getBeginDateTime());
+        }
+        if (ObjectUtil.isNotNull(exportRequest.getEndDateTime())) {
+            queryFormResultRequest.setEndDateTime(exportRequest.getEndDateTime());
+        }
+        
+        if (ObjectUtil.isNotNull(exportRequest.getFilter())) {
+            queryFormResultRequest.setFilter(exportRequest.getFilter());
+        }
+        
         if (exportRequest.getMode().equals(MODE_CURRENT)) {
             queryFormResultRequest.setCurrent(exportRequest.getCurrentPage());
             queryFormResultRequest.setSize(exportRequest.getPageSize());
         } else if (exportRequest.getMode().equals(MODE_SELECTED)) {
             queryFormResultRequest.setDataIds(exportRequest.getCheckboxIds());
         }
+        
         List<Map> rows = null;
         if (exportRequest.getMode().equals(MODE_ALL)) {
             rows = formDataUtils.searchAll(queryFormResultRequest);
@@ -85,13 +103,15 @@ public class FormDataExportUtils {
             FormDataTableVO search = formDataUtils.search(queryFormResultRequest);
             rows = search.getRows();
         }
-        // 查询字段别名
+        
         List<FormFieldVO> fields = userFormItemService.listAllFormFields(exportRequest.getFormKey()).stream().filter(item -> exportRequest.getColumns().contains(item.getValue())).collect(Collectors.toList());
-        // 这里 需要指定写用哪个class去写，然后写到第一个sheet，名字为模板 然后文件流会自动关闭
+        
         if (exportRequest.getType().equals(TYPE_XLSX)) {
             writeExcel(fields, rows, exportRequest.getSheetName());
         } else if (exportRequest.getType().equals(TYPE_CSV)) {
             writeCsv(fields, rows);
+        } else if (exportRequest.getType().equals(TYPE_JSON)) {
+            writeJson(fields, rows);
         }
     }
 
@@ -176,6 +196,48 @@ public class FormDataExportUtils {
 //        //test.xls是弹出下载对话框的文件名，不能为中文，中文请自行编码
         response.setHeader("Content-Disposition", "attachment;filename=node.csv");
         csvWriter.close();
+    }
+
+    /**
+     * 写入JSON
+     *
+     * @param fields 列头对应关系 [字段,别名]
+     * @param list   数据源
+     */
+    private void writeJson(List<FormFieldVO> fields, List<Map> list) throws IOException {
+        LinkedHashMap<String, String> headMap = getHeadMap(fields);
+        Map<String, Object> schemeMap = fields.stream().collect(HashMap::new, (k, v) -> k.put(v.getValue(), v.getScheme()), HashMap::putAll);
+        
+        List<Map<String, Object>> resultList = new ArrayList<>();
+        for (Map<String, Object> map : list) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (Map.Entry<String, String> entry : headMap.entrySet()) {
+                String fieldKey = entry.getKey();
+                String fieldLabel = entry.getValue();
+                Object value = map.get(fieldKey);
+                String formattedValue = ObjectUtil.isNotNull(value) ? formatColValue(fieldKey, value, schemeMap.get(fieldKey)) : null;
+                row.put(fieldKey, formattedValue);
+                row.put(fieldKey + "_label", fieldLabel);
+            }
+            resultList.add(row);
+        }
+        
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", list.size());
+        result.put("columns", headMap);
+        result.put("data", resultList);
+        
+        String jsonStr = JSONUtil.toJsonPrettyStr(result);
+        
+        HttpServletResponse response = ServletUtils.getResponse();
+        response.setContentType("application/json;charset=utf-8");
+        response.setHeader("Content-Disposition", "attachment;filename=data.json");
+        
+        ServletOutputStream out = response.getOutputStream();
+        Writer writer = new OutputStreamWriter(out, CharsetUtil.CHARSET_UTF_8);
+        writer.write(jsonStr);
+        writer.flush();
+        writer.close();
     }
 
 

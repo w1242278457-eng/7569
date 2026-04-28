@@ -3,6 +3,7 @@ package com.tduck.cloud.form.request;
 import cn.hutool.core.date.DatePattern;
 import com.baomidou.mybatisplus.core.toolkit.Assert;
 import com.baomidou.mybatisplus.core.toolkit.sql.SqlInjectionUtils;
+import com.tduck.cloud.form.entity.enums.FormDataSubmitStatusEnum;
 import com.tduck.cloud.form.entity.struct.FormDataFilterStruct;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -54,6 +55,16 @@ public class QueryFormResultRequest {
      * 数据id 集合
      */
     private List<String> dataIds;
+
+    /**
+     * 提交状态筛选
+     */
+    private FormDataSubmitStatusEnum submitStatus;
+
+    /**
+     * 表单字段过滤条件
+     */
+    private FormDataFilterStruct filter;
 
 
     public void validateSqlInjection() {

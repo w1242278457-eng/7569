@@ -3,9 +3,87 @@
 <head>
     <meta charset="UTF-8"/>
     <title>TDUCK-您的项目收到新的反馈</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            padding: 20px;
+        }
+        .container {
+            max-width: 600px;
+            margin: 0 auto;
+            background: #fff;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            padding: 30px;
+        }
+        .header {
+            border-bottom: 2px solid #4A90D9;
+            padding-bottom: 15px;
+            margin-bottom: 20px;
+        }
+        .header h2 {
+            margin: 0;
+            color: #4A90D9;
+        }
+        .info-item {
+            margin-bottom: 15px;
+            padding: 10px;
+            background: #f8f9fa;
+            border-radius: 4px;
+        }
+        .info-label {
+            font-weight: bold;
+            color: #666;
+            display: block;
+            margin-bottom: 5px;
+        }
+        .info-value {
+            color: #333;
+            font-size: 16px;
+        }
+        .footer {
+            margin-top: 30px;
+            padding-top: 20px;
+            border-top: 1px solid #eee;
+            color: #999;
+            font-size: 12px;
+            text-align: center;
+        }
+    </style>
 </head>
 <body>
-<h4>您的项目<h4 th:text="${projectName}"></h4>收到新的反馈</h4>
+<div class="container">
+    <div class="header">
+        <h2>📋 您的表单收到新的反馈</h2>
+    </div>
+    
+    <div class="info-item">
+        <span class="info-label">表单标题：</span>
+        <span class="info-value" th:text="${formTitle}">-</span>
+    </div>
+    
+    <div class="info-item">
+        <span class="info-label">提交时间：</span>
+        <span class="info-value" th:text="${submitTime}">-</span>
+    </div>
+    
+    <div class="info-item" th:if="${submitterEmail != null and #strings.length(submitterEmail) > 0}">
+        <span class="info-label">提交者邮箱：</span>
+        <span class="info-value" th:text="${submitterEmail}">-</span>
+    </div>
+    
+    <div class="info-item" th:if="${submitterName != null and #strings.length(submitterName) > 0}">
+        <span class="info-label">提交者：</span>
+        <span class="info-value" th:text="${submitterName}">-</span>
+    </div>
+    
+    <div class="footer">
+        此邮件由系统自动发送，请勿直接回复。<br/>
+        请登录系统查看完整的表单数据。
+    </div>
+</div>
 </body>
 </html>
 
