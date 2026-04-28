@@ -8,6 +8,7 @@ import cn.hutool.core.map.MapUtil;
 import cn.hutool.core.util.NumberUtil;
 import cn.hutool.core.util.ObjectUtil;
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import com.tduck.cloud.common.entity.BaseEntity;
 import com.tduck.cloud.common.entity.SysBaseEntity;
 import com.tduck.cloud.common.util.SecurityUtils;
@@ -22,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
@@ -84,33 +86,26 @@ public class FormDataMysqlService extends FormDataBaseService {
     @Override
     public FormDataTableVO search(QueryFormResultRequest request) {
         request.validateSqlInjection();
-        // 校验formKey只允许存在字符串和数字
         if (StrUtil.isBlank(request.getFormKey()) || !request.getFormKey().matches("^[a-zA-Z0-9]+$")) {
             return new FormDataTableVO();
         }
-        // 拼接基础sql
         StringBuilder baseSql = new StringBuilder(" from fm_user_form_data where form_key = '").append(request.getFormKey()).append("'");
         
-        // 构建筛选条件
         StringBuilder whereBuilder = buildWhereConditions(request);
         baseSql.append(whereBuilder);
 
-        // 先查询总数
         StringBuilder countBuilder = new StringBuilder("select count(1)").append(baseSql);
         Long total = userFormDataMapper.selectCountBySql(countBuilder.toString());
 
-        // 构建查询sql
         StringBuilder sqlBuilder = new StringBuilder("select *").append(baseSql);
         sqlBuilder.append(" ORDER BY id DESC");
         
-        // 分页
         if (ObjectUtil.isNotNull(request.getCurrent()) && ObjectUtil.isNotNull(request.getSize())) {
             sqlBuilder.append(" limit ").append(request.getCurrent() * request.getSize()).append(",").append(request.getSize());
         }
         
         List<UserFormDataEntity> userFormDataEntities = userFormDataMapper.selectRowsBySql(sqlBuilder.toString());
 
-        // 过滤指定字段
         List<Map> maps = expandData(userFormDataEntities, request.getFilterFields());
         return new FormDataTableVO(maps, total);
     }
@@ -122,7 +117,6 @@ public class FormDataMysqlService extends FormDataBaseService {
     private StringBuilder buildWhereConditions(QueryFormResultRequest request) {
         StringBuilder whereBuilder = new StringBuilder();
         
-        // 1. 查询指定id数据
         if (ObjectUtil.isNotNull(request.getDataIds()) && !request.getDataIds().isEmpty()) {
             String ids = CollUtil.join(request.getDataIds(), ",");
             if (!ids.matches("^[\\d,]+$")) {
@@ -131,7 +125,6 @@ public class FormDataMysqlService extends FormDataBaseService {
             whereBuilder.append(" and id in (").append(ids).append(")");
         }
         
-        // 2. 提交状态筛选
         if (ObjectUtil.isNotNull(request.getSubmitStatus()) && request.getSubmitStatus() != FormDataSubmitStatusEnum.ALL) {
             FormDataSubmitStatusEnum status = request.getSubmitStatus();
             switch (status) {
@@ -158,7 +151,6 @@ public class FormDataMysqlService extends FormDataBaseService {
             }
         }
         
-        // 3. 时间范围筛选
         if (ObjectUtil.isNotNull(request.getBeginDateTime())) {
             whereBuilder.append(" and create_time >= '").append(request.getBeginDateTime().format(DATE_TIME_FORMATTER)).append("'");
         }
@@ -166,9 +158,180 @@ public class FormDataMysqlService extends FormDataBaseService {
             whereBuilder.append(" and create_time <= '").append(request.getEndDateTime().format(DATE_TIME_FORMATTER)).append("'");
         }
         
+        if (ObjectUtil.isNotNull(request.getFilter()) 
+                && ObjectUtil.isNotNull(request.getFilter().getConditionList())
+                && !request.getFilter().getConditionList().isEmpty()) {
+            String filterSql = buildAdvancedFilterConditions(request.getFilter());
+            whereBuilder.append(filterSql);
+        }
+        
         return whereBuilder;
     }
 
+    /**
+     * 构建高级筛选条件 SQL
+     */
+    private String buildAdvancedFilterConditions(FormDataFilterStruct filter) {
+        StringBuilder filterBuilder = new StringBuilder();
+        List<FormDataFilterStruct.Condition> conditionList = filter.getConditionList();
+        FormDataFilterStruct.RelEnum rel = filter.getRel();
+        
+        if (CollUtil.isEmpty(conditionList)) {
+            return "";
+        }
+        
+        String relOperator = (rel == FormDataFilterStruct.RelEnum.OR) ? " OR " : " AND ";
+        
+        for (int i = 0; i < conditionList.size(); i++) {
+            FormDataFilterStruct.Condition condition = conditionList.get(i);
+            String conditionSql = buildSingleCondition(condition);
+            
+            if (StrUtil.isNotBlank(conditionSql)) {
+                if (i > 0) {
+                    filterBuilder.append(relOperator);
+                }
+                filterBuilder.append(conditionSql);
+            }
+        }
+        
+        if (filterBuilder.length() > 0) {
+            return " and (" + filterBuilder.toString() + ")";
+        }
+        return "";
+    }
+
+    /**
+     * 构建单个条件 SQL
+     */
+    private String buildSingleCondition(FormDataFilterStruct.Condition condition) {
+        String formItemId = condition.getFormItemId();
+        FormDataFilterStruct.QueryMethodEnum method = condition.getMethod();
+        Object value = condition.getValue();
+        
+        if (StrUtil.isBlank(formItemId) || method == null) {
+            return "";
+        }
+        
+        if (sqlValidate(formItemId)) {
+            return "";
+        }
+        
+        String jsonPath = "JSON_EXTRACT(original_data, '$." + formItemId + "')";
+        
+        switch (method) {
+            case EQ:
+                if (value == null) {
+                    return jsonPath + " is null";
+                }
+                return jsonPath + " = " + quoteValue(value);
+            
+            case NE:
+                if (value == null) {
+                    return jsonPath + " is not null";
+                }
+                return jsonPath + " != " + quoteValue(value);
+            
+            case INCLUDE:
+                if (value == null) {
+                    return "";
+                }
+                return "JSON_CONTAINS(" + jsonPath + ", " + quoteValue(value) + ")";
+            
+            case NOT_INCLUDE:
+                if (value == null) {
+                    return "";
+                }
+                return "NOT JSON_CONTAINS(" + jsonPath + ", " + quoteValue(value) + ")";
+            
+            case IS_NULL:
+                return "(" + jsonPath + " is null OR " + jsonPath + " = '' OR " + jsonPath + " = '[]')";
+            
+            case NOT_NULL:
+                return "(" + jsonPath + " is not null AND " + jsonPath + " != '' AND " + jsonPath + " != '[]')";
+            
+            case GT:
+                if (value == null) {
+                    return "";
+                }
+                return jsonPath + " > " + quoteValue(value);
+            
+            case GE:
+                if (value == null) {
+                    return "";
+                }
+                return jsonPath + " >= " + quoteValue(value);
+            
+            case LT:
+                if (value == null) {
+                    return "";
+                }
+                return jsonPath + " < " + quoteValue(value);
+            
+            case LE:
+                if (value == null) {
+                    return "";
+                }
+                return jsonPath + " <= " + quoteValue(value);
+            
+            case RANGE:
+                if (value == null) {
+                    return "";
+                }
+                List<?> rangeValues = convertToList(value);
+                if (rangeValues.size() >= 2) {
+                    return "(" + jsonPath + " >= " + quoteValue(rangeValues.get(0)) + " AND " + jsonPath + " <= " + quoteValue(rangeValues.get(1)) + ")";
+                }
+                return "";
+            
+            case TIME_RANGE:
+                Map<String, DateTime> timeRange = getRangDateTime(condition);
+                if (timeRange != null && timeRange.containsKey("beginDate") && timeRange.containsKey("endDate")) {
+                    DateTime beginDate = timeRange.get("beginDate");
+                    DateTime endDate = timeRange.get("endDate");
+                    return "(" + jsonPath + " >= '" + beginDate.toString("yyyy-MM-dd HH:mm:ss") + "' AND " + jsonPath + " <= '" + endDate.toString("yyyy-MM-dd HH:mm:ss") + "')";
+                }
+                return "";
+            
+            default:
+                return "";
+        }
+    }
+
+    /**
+     * 将值转换为列表
+     */
+    private List<?> convertToList(Object value) {
+        if (value instanceof List) {
+            return (List<?>) value;
+        }
+        if (value.getClass().isArray()) {
+            return CollUtil.newArrayList((Object[]) value);
+        }
+        if (value instanceof String) {
+            String strValue = (String) value;
+            if (strValue.startsWith("[") && strValue.endsWith("]")) {
+                try {
+                    return JSONUtil.parseArray(strValue);
+                } catch (Exception e) {
+                    log.warn("Parse range value failed: {}", strValue);
+                }
+            }
+        }
+        return CollUtil.newArrayList(value);
+    }
+
+    /**
+     * 引用值（防止 SQL 注入）
+     */
+    private String quoteValue(Object value) {
+        if (value == null) {
+            return "null";
+        }
+        String strValue = StrUtil.toString(value);
+        strValue = strValue.replace("'", "''");
+        strValue = strValue.replace("\\", "\\\\");
+        return "'" + strValue + "'";
+    }
 
     /**
      * 判断sql是否合法
@@ -180,7 +343,6 @@ public class FormDataMysqlService extends FormDataBaseService {
         String badStr = "(?:')|(?:--)|(/\\*(?:.|[\\n\\r])*?\\*/)|" + "(\\b(select|update|and|or|delete|insert|trancate|char|into|substr|ascii|declare|exec|count|master|into|drop|execute|\\>|\\<)\\b)";
         Pattern compile = Pattern.compile(badStr, Pattern.CASE_INSENSITIVE);
         Matcher matcher = compile.matcher(str);
-        //使用正则表达式进行匹配
         return matcher.find();
     }
 
@@ -189,10 +351,8 @@ public class FormDataMysqlService extends FormDataBaseService {
     public List<Map> searchAll(QueryFormResultRequest request) {
         request.validateSqlInjection();
         
-        // 拼接基础sql
         StringBuilder baseSql = new StringBuilder("select * from fm_user_form_data where form_key = '").append(request.getFormKey()).append("'");
         
-        // 构建筛选条件（与search方法使用相同的筛选逻辑）
         StringBuilder whereBuilder = buildWhereConditions(request);
         baseSql.append(whereBuilder);
         baseSql.append(" ORDER BY id DESC");
@@ -213,7 +373,6 @@ public class FormDataMysqlService extends FormDataBaseService {
             resultMap.put(BaseEntity.Fields.createTime, LocalDateTimeUtil.formatNormal(item.getCreateTime()));
             resultMap.put(BaseEntity.Fields.updateTime, LocalDateTimeUtil.formatNormal(item.getUpdateTime()));
             processData.putAll(resultMap);
-            // 只过滤指定字段
             if (filterFields != null) {
                 Map<String, Object> filterMap = MapUtil.newHashMap();
                 for (String filterField : filterFields) {
