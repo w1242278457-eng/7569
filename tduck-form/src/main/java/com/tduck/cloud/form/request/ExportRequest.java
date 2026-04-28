@@ -1,8 +1,12 @@
 package com.tduck.cloud.form.request;
 
+import cn.hutool.core.date.DatePattern;
+import com.tduck.cloud.form.entity.enums.FormDataSubmitStatusEnum;
 import com.tduck.cloud.form.entity.struct.FormDataFilterStruct;
 import lombok.Data;
+import org.springframework.format.annotation.DateTimeFormat;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -42,6 +46,20 @@ public class ExportRequest {
          * 过滤字段
          */
         private FormDataFilterStruct filter;
+
+        /**
+         * 提交状态筛选
+         */
+        private FormDataSubmitStatusEnum submitStatus;
+
+        /**
+         * 时间范围筛选
+         */
+        @DateTimeFormat(pattern = DatePattern.NORM_DATETIME_PATTERN)
+        private LocalDateTime beginDateTime;
+
+        @DateTimeFormat(pattern = DatePattern.NORM_DATETIME_PATTERN)
+        private LocalDateTime endDateTime;
     }
 
 }
